@@ -90,7 +90,7 @@ impl PlaygroundView {
                         );
                         Some(laid_out.hit_test(local_pt).utf16_offset as usize)
                     })
-                    .unwrap_or_else(|| ed.text.encode_utf16().count());
+                    .unwrap_or_else(|| ed.input.text.encode_utf16().count());
                 if let Some(ed_mut) = self.edgeless.authoring.label_editor_mut() {
                     ed_mut.select(off..off);
                 }

@@ -139,7 +139,7 @@ impl PlaygroundView {
         let (target, splice, sel_after) = {
             let ed = self.edgeless.authoring.label_editor_mut()?;
             let splice = f(ed);
-            (ed.target.clone(), splice, ed.selection.clone())
+            (ed.target.clone(), splice, ed.input.selection.clone())
         };
         if let Some(splice) = splice {
             let now_ms = self.now_ms(cx) as u64;
@@ -157,32 +157,29 @@ impl PlaygroundView {
         Some(())
     }
 
-    pub(crate) fn edgeless_update_label_anchors(&mut self, sel: Range<usize>) {
-        let Some((target, preedit_range)) = self.edgeless.authoring.label_editor().map(|ed| {
-            (
-                ed.target.clone(),
-                ed.preedit.as_ref().map(|p| p.replacement.clone()),
-            )
-        }) else {
+    pub(crate) fn edgeless_update_label_anchors(&mut self, _sel: Range<usize>) {
+        let Some(target) = self
+            .edgeless
+            .authoring
+            .label_editor()
+            .map(|ed| ed.target.clone())
+        else {
             return;
         };
-        let (anchors, preedit_anchors) = match self.page() {
-            Some(page) => {
-                let a = target
-                    .encode_pos(page, sel.start)
-                    .zip(target.encode_pos(page, sel.end));
-                let pa = preedit_range.and_then(|r| {
-                    target
-                        .encode_pos(page, r.start)
-                        .zip(target.encode_pos(page, r.end))
-                });
-                (a, pa)
-            }
-            None => (None, None),
+        let mut anchored = match self.edgeless.authoring.label_editor() {
+            Some(ed) => ed.anchored.clone(),
+            None => return,
         };
+        match self.page() {
+            Some(page) => anchored.update_anchors(|off| target.encode_pos(page, off)),
+            None => {
+                anchored.anchors = None;
+                anchored.preedit_anchors = None;
+            }
+        }
         if let Some(ed) = self.edgeless.authoring.label_editor_mut() {
-            ed.anchors = anchors;
-            ed.preedit_anchors = preedit_anchors;
+            ed.anchored.anchors = anchored.anchors;
+            ed.anchored.preedit_anchors = anchored.preedit_anchors;
         }
     }
 
@@ -190,14 +187,11 @@ impl PlaygroundView {
     /// resolving its `RelativePosition` selection and preedit anchors so the local caret and
     /// active composition track remote insertions.
     pub(crate) fn edgeless_refresh_label_editor_from_snapshot(&mut self) {
-        let Some((target, anchors, preedit_anchors)) =
-            self.edgeless.authoring.label_editor().map(|ed| {
-                (
-                    ed.target.clone(),
-                    ed.anchors.clone(),
-                    ed.preedit_anchors.clone(),
-                )
-            })
+        let Some(target) = self
+            .edgeless
+            .authoring
+            .label_editor()
+            .map(|ed| ed.target.clone())
         else {
             return;
         };
@@ -223,31 +217,22 @@ impl PlaygroundView {
             }
         };
         let Some(latest_text) = latest else {
-            self.edgeless.authoring.inline_edit = None;
+            self.finish_inline_targets(
+                crate::overlays::InlineTargetEnd::DiscardPreedit,
+                None,
+                None,
+            );
             return;
         };
-        let resolve_pair = |pair: Option<(y_octo::RelativePosition, y_octo::RelativePosition)>| {
-            let (a, b) = pair?;
-            let page = self.page()?;
-            let s = target.resolve_pos(page, &a)?;
-            let e = target.resolve_pos(page, &b)?;
-            Some(s.min(e)..s.max(e))
+        let mut anchored = match self.edgeless.authoring.label_editor() {
+            Some(ed) => ed.anchored.clone(),
+            None => return,
         };
-        let resolved_sel = resolve_pair(anchors);
-        let resolved_preedit = resolve_pair(preedit_anchors);
+        anchored.reconcile_from_text(latest_text, |pos| {
+            self.page().and_then(|page| target.resolve_pos(page, pos))
+        });
         if let Some(ed) = self.edgeless.authoring.label_editor_mut() {
-            ed.text = latest_text;
-            let len = utf16_len(&ed.text);
-            ed.selection = match resolved_sel {
-                Some(r) => r.start.min(len)..r.end.min(len),
-                None => ed.selection.start.min(len)..ed.selection.end.min(len),
-            };
-            if let Some(pre) = &mut ed.preedit {
-                pre.replacement = match resolved_preedit {
-                    Some(r) => r.start.min(len)..r.end.min(len),
-                    None => pre.replacement.start.min(len)..pre.replacement.end.min(len),
-                };
-            }
+            ed.anchored = anchored;
         }
     }
 
@@ -272,7 +257,7 @@ impl PlaygroundView {
             }
         }
 
-        if ed.created_new_text && ed.text.trim().is_empty() {
+        if ed.created_new_text && ed.input.text.trim().is_empty() {
             if let LabelTarget::SurfaceText { surface_id, id } = &ed.target {
                 let sid = surface_id.clone();
                 let eid = id.clone();
@@ -292,7 +277,7 @@ impl PlaygroundView {
         } else if let LabelTarget::Connector { surface_id, id } = &ed.target
             && ed.dirty
         {
-            let trimmed = ed.text.trim();
+            let trimmed = ed.input.text.trim();
             let label_xywh = if trimmed.is_empty() {
                 [0.0; 4]
             } else {
@@ -534,7 +519,7 @@ impl PlaygroundView {
         let (out, sel) = {
             let ed = self.edgeless.authoring.label_editor_mut()?;
             let out = f(ed);
-            (out, ed.selection.clone())
+            (out, ed.input.selection.clone())
         };
         self.edgeless_update_label_anchors(sel);
         window.notify_text_input_changed(&self.editor_focus);

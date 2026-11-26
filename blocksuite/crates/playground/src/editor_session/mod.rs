@@ -71,6 +71,8 @@ impl PlaygroundView {
         let Some(p) = self.input_point(e.position, w) else {
             return;
         };
+        self.pending_unselected_blur = false;
+        self.inline_target_blurred = false;
         self.editor_focus.focus(w, cx);
         w.request_virtual_keyboard();
         self.editor.dragging = true;
